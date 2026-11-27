@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pay_widget_name">UJRAT Pay staff</string>
+    <string name="pay_widget_text">Pay staff</string>
+    <string name="pay_widget_desc">Opens UJRAT straight at "pay staff"</string>
+</resources>
