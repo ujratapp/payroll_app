@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'admin_shell.dart';
 import 'config.dart';
-import 'home_page.dart';
 import 'leave.dart';
 import 'lang.dart';
+import 'splash.dart';
+import 'ui.dart';
 import 'updater.dart';
 
 /// Lets the update check show its message on top of any screen.
@@ -93,20 +95,44 @@ class _PayrollAppState extends State<PayrollApp> with WidgetsBindingObserver {
       initialRoute: '/', // the widget's "/pay" is handled by HomePage, not as a page name
       title: 'Ujrat',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
+      theme: ujratTheme(),
       // Phones: keep every screen, button and pop-up above Android's bottom
       // buttons / gesture bar, so nothing hides under it anywhere in the app.
       builder: (context, child) => ColoredBox(
         color: Theme.of(context).colorScheme.surface,
         child: SafeArea(top: false, left: false, right: false, child: child!),
       ),
-      home: StreamBuilder<AuthState>(
-        stream: supabase.auth.onAuthStateChange,
-        builder: (context, snapshot) {
-          final session = supabase.auth.currentSession;
-          return session == null ? const LoginPage() : const HomePage();
-        },
-      ),
+      home: const _Root(),
+    );
+  }
+}
+
+/// Opening animation first (each time UJRAT starts), then login or the app.
+class _Root extends StatefulWidget {
+  const _Root();
+
+  @override
+  State<_Root> createState() => _RootState();
+}
+
+class _RootState extends State<_Root> {
+  bool _opening = true;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_opening) {
+      return OpeningSplash(onDone: () {
+        if (mounted) setState(() => _opening = false);
+      });
+    }
+    return StreamBuilder<AuthState>(
+      stream: supabase.auth.onAuthStateChange,
+      builder: (context, snapshot) {
+        final session = supabase.auth.currentSession;
+        return session == null
+            ? const LoginPage()
+            : AdminShell(onReplayOpening: () => setState(() => _opening = true));
+      },
     );
   }
 }

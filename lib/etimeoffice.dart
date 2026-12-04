@@ -33,6 +33,7 @@ Future<ParsedAttendance> fetchETimeOffice({
   required String username,
   required String password,
   required DateTime month,
+  String empcode = 'ALL', // one person's machine code, or ALL
 }) async {
   final first = DateTime(month.year, month.month, 1);
   var last = DateTime(month.year, month.month + 1, 0);
@@ -43,7 +44,7 @@ Future<ParsedAttendance> fetchETimeOffice({
   final absentUpTo = isRunningMonth ? today.day - 1 : last.day;
 
   final uri = Uri.parse('$etimeBase/DownloadInOutPunchData'
-      '?Empcode=ALL&FromDate=${_ddmmyyyy(first)}&ToDate=${_ddmmyyyy(last)}');
+      '?Empcode=${Uri.encodeQueryComponent(empcode)}&FromDate=${_ddmmyyyy(first)}&ToDate=${_ddmmyyyy(last)}');
   final auth = base64Encode(utf8.encode('$corporateId:$username:$password:true'));
 
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 30);

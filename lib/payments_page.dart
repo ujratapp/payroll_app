@@ -390,6 +390,33 @@ Future<bool> openAddPayment(BuildContext context,
   return message != null;
 }
 
+/// Opens "Edit payment" (change amount, date, purpose, or delete) from any screen.
+/// Returns true when something was saved or deleted.
+Future<bool> openEditPayment(BuildContext context, Map<String, dynamic> payment,
+    {Map<String, dynamic>? staff}) async {
+  final res = await Future.wait<dynamic>([
+    staff != null
+        ? Future<List>.value([staff])
+        : supabase.from('staff').select('id, name, empcode, active, outlet_id').order('name'),
+    supabase.from('outlets').select(),
+  ]);
+  if (!context.mounted) return false;
+  final message = await showDialog<String>(
+    context: context,
+    builder: (_) => _PaymentForm(
+      existing: payment,
+      staff: List<Map<String, dynamic>>.from(res[0] as List),
+      outlets: List<Map<String, dynamic>>.from(res[1] as List),
+    ),
+  );
+  if (message != null && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 4)),
+    );
+  }
+  return message != null;
+}
+
 class _PaymentForm extends StatefulWidget {
   final Map<String, dynamic>? existing;
   final List<Map<String, dynamic>> staff;
