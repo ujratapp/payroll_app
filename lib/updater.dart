@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -20,36 +21,77 @@ String? get updatePlatform => Platform.isWindows
     : (Platform.isAndroid ? (appKind == AppKind.staff ? 'android_staff' : 'android') : null);
 
 bool _checking = false;
+DateTime _lastCheck = DateTime(2000);
 
-/// Called once when the app opens. Silent when there is no update or no internet.
-Future<void> checkForUpdate(BuildContext Function() contextOf) async {
+/// Checks now, and again every time the app comes back to the front
+/// (phones keep apps open for days, so "only when it opens" was not enough).
+void startUpdateChecks(BuildContext? Function() contextOf) {
+  Future.delayed(const Duration(seconds: 6), () => _auto(contextOf)); // after the opening animation
+  WidgetsBinding.instance.addObserver(_ResumeWatcher(() => _auto(contextOf)));
+}
+
+class _ResumeWatcher with WidgetsBindingObserver {
+  final VoidCallback onResume;
+  _ResumeWatcher(this.onResume);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) onResume();
+  }
+}
+
+void _auto(BuildContext? Function() contextOf) {
+  if (DateTime.now().difference(_lastCheck).inMinutes < 5) return;
+  final ctx = contextOf();
+  if (ctx == null) return;
+  checkForUpdate(() => contextOf()!);
+}
+
+/// Looks for a newer version. When [manual] is true it also says
+/// "you have the latest" or what went wrong (for the "Check for update" button).
+Future<void> checkForUpdate(BuildContext Function() contextOf, {bool manual = false}) async {
   final key = updatePlatform;
   if (key == null || _checking) return;
   _checking = true;
+  _lastCheck = DateTime.now();
+  String? say;
   try {
     final info = await PackageInfo.fromPlatform();
     final mine = int.tryParse(info.buildNumber) ?? 0;
-    final row = await supabase
-        .from('app_versions')
-        .select()
-        .eq('platform', key)
-        .order('build', ascending: false)
-        .limit(1)
-        .maybeSingle();
-    if (row == null) return;
-    final latest = (row['build'] as num).toInt();
-    if (latest <= mine) return;
-    final context = contextOf();
-    if (!context.mounted) return;
-    await showDialog(
-      context: context,
-      barrierDismissible: row['required'] != true,
-      builder: (_) => _UpdateDialog(row: row, current: '${info.version} (${info.buildNumber})'),
-    );
-  } catch (_) {
-    // no internet or no version list yet: just carry on
+    final row = await latestRelease(key);
+    if (row == null) {
+      say = 'No version is published for this device yet.';
+    } else {
+      final latest = (row['build'] as num).toInt();
+      if (latest <= mine) {
+        say = 'You have the latest UJRAT (${info.version}, build ${info.buildNumber}).';
+      } else {
+        final context = contextOf();
+        if (context.mounted) {
+          await showDialog(
+            context: context,
+            barrierDismissible: row['required'] != true,
+            builder: (_) => _UpdateDialog(row: row, current: '${info.version} (${info.buildNumber})'),
+          );
+        }
+      }
+    }
+  } catch (e) {
+    say = 'Could not check for updates. Check the internet. ($e)';
   } finally {
     _checking = false;
+  }
+  if (manual && say != null) {
+    final context = contextOf();
+    if (context.mounted) {
+      await showDialog(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('App update'),
+          content: Text(say!, style: const TextStyle(fontSize: 16)),
+          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+        ),
+      );
+    }
   }
 }
 
@@ -208,5 +250,64 @@ Start-Process '${q(exe)}'
         ],
       ),
     );
+  }
+}
+
+// =========================================================
+// Online builds: GitHub builds new versions and puts them at
+// github.com/ujratapp/payroll_app/releases. Each one has a small "version.json".
+// The app takes whichever is newer: that, or the "app_versions" list
+// (which "Publish app update" still fills, as before).
+// =========================================================
+
+const _onlineInfoUrl = 'https://github.com/ujratapp/payroll_app/releases/latest/download/version.json';
+
+/// Newest published version for [key] ('android', 'windows'...), or null.
+Future<Map<String, dynamic>?> latestRelease(String key) async {
+  Map<String, dynamic>? best;
+  Object? listError;
+  try {
+    final r = await supabase
+        .from('app_versions')
+        .select()
+        .eq('platform', key)
+        .order('build', ascending: false)
+        .limit(1)
+        .maybeSingle();
+    if (r != null) best = Map<String, dynamic>.from(r);
+  } catch (e) {
+    listError = e;
+  }
+  final online = await _onlineRelease(key);
+  if (online != null &&
+      (best == null || (online['build'] as int) > (best['build'] as num).toInt())) {
+    best = online;
+  }
+  if (best == null && listError != null) throw listError;
+  return best;
+}
+
+Future<Map<String, dynamic>?> _onlineRelease(String key) async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+  try {
+    final req = await client.getUrl(Uri.parse(_onlineInfoUrl));
+    final res = await req.close().timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) return null;
+    final j = jsonDecode(await res.transform(utf8.decoder).join()) as Map<String, dynamic>;
+    final url = (j['files'] as Map?)?[key];
+    final build = j['build'];
+    if (url == null || build is! num) return null;
+    return {
+      'platform': key,
+      'version': '${j['version']}',
+      'build': build.toInt(),
+      'url': '$url',
+      'notes': j['notes'],
+      'required': j['required'] == true,
+    };
+  } catch (_) {
+    return null;
+  } finally {
+    client.close(force: true);
   }
 }

@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'access.dart';
 import 'config.dart';
+import 'duplicates_page.dart' show mergeWithAnother;
 import 'home_tab.dart' show TodayData, DaySt;
 import 'leave.dart' show markLeaveDialog;
 import 'money_tab.dart' show openGiveMoney;
@@ -621,7 +622,30 @@ class _StaffProfilePageState extends State<StaffProfilePage> {
             if (await openStaffEditor(context, s)) _load();
           }),
           _action(Icons.event_busy_outlined, 'Leave, away or left', 'Leave dates, vacation, transferred, left', _awayOrLeft),
+          _action(Icons.merge_type, 'Merge with another staff', 'Same person entered twice? Join the two into this one', () async {
+            if (await mergeWithAnother(context, s)) _load();
+          }),
         ]),
+      ),
+      const SizedBox(height: 12),
+      Box(
+        padding: EdgeInsets.zero,
+        onTap: () async {
+          if (await deleteStaffAsk(context, s) && mounted) Navigator.pop(context, 'deleted');
+        },
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(children: [
+            Icon(Icons.delete_outline, color: kWarn, size: 24),
+            SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Delete staff', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: kWarn)),
+                Text('For someone added by mistake or added twice', style: TextStyle(fontSize: 14, color: kMuted)),
+              ]),
+            ),
+          ]),
+        ),
       ),
     ];
   }
@@ -660,4 +684,77 @@ class _StaffProfilePageState extends State<StaffProfilePage> {
           ]),
         ),
       );
+}
+
+
+/// Removes a staff member completely. Asks first; if they have payments or
+/// salary slips, those go too and you must type DELETE.
+Future<bool> deleteStaffAsk(BuildContext context, Map<String, dynamic> staff) async {
+  final id = staff['id'];
+  final name = '${staff['name'] ?? ''}';
+  int pays = 0, slips = 0;
+  try {
+    final r = await Future.wait<dynamic>([
+      supabase.from('payments').select('id').eq('staff_id', id),
+      supabase.from('salary_slips').select('id').eq('staff_id', id),
+    ]);
+    pays = (r[0] as List).length;
+    slips = (r[1] as List).length;
+  } catch (_) {}
+  if (!context.mounted) return false;
+  final hasData = pays + slips > 0;
+  final typed = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: Text('Delete $name?', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+        content: SizedBox(
+          width: 400,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              hasData
+                  ? '$name has $pays payment(s) and $slips salary slip(s). Deleting removes ALL of them, '
+                      'and the attendance and leave records. This cannot be undone.\n\n'
+                      'If $name only stopped working, use "Leave, away or left" instead. That keeps the history.'
+                  : '$name has no payments or salary slips. Use this for staff added by mistake or added twice. '
+                      'This cannot be undone.',
+              style: const TextStyle(fontSize: 16),
+            ),
+            if (hasData) ...[
+              const SizedBox(height: 14),
+              TextField(
+                controller: typed,
+                autofocus: true,
+                onChanged: (_) => set(() {}),
+                decoration: const InputDecoration(labelText: 'Type DELETE to confirm'),
+              ),
+            ],
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kWarn),
+            onPressed: !hasData || typed.text.trim().toUpperCase() == 'DELETE' ? () => Navigator.pop(c, true) : null,
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (ok != true || !context.mounted) return false;
+  try {
+    if (hasData) {
+      await supabase.from('payments').delete().eq('staff_id', id);
+      await supabase.from('salary_slips').delete().eq('staff_id', id);
+    }
+    final gone = await supabase.from('staff').delete().eq('id', id).select('id');
+    if ((gone as List).isEmpty) throw 'not allowed';
+    if (context.mounted) snack(context, '$name deleted.');
+    return true;
+  } catch (e) {
+    if (context.mounted) snack(context, 'Could not delete $name. Check your internet and try again. ($e)', seconds: 8);
+    return false;
+  }
 }

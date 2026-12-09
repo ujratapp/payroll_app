@@ -22,10 +22,8 @@ Future<void> main() async {
   await Words.init(); // language files (salary slips)
   runApp(const PayrollApp());
   // Every time UJRAT opens: look for a newer version (after the first screen is up).
-  Future.delayed(const Duration(seconds: 3), () {
-    final ctx = appNavigatorKey.currentState?.overlay?.context;
-    if (ctx != null) checkForUpdate(() => appNavigatorKey.currentState!.overlay!.context);
-  });
+  // Look for a newer version: after the opening, and every time the app comes back to the front.
+  startUpdateChecks(() => appNavigatorKey.currentState?.overlay?.context);
 }
 
 class PayrollApp extends StatefulWidget {

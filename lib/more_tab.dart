@@ -7,12 +7,14 @@ import 'attendance_import_page.dart';
 import 'backup.dart';
 import 'clients_page.dart';
 import 'config.dart';
+import 'duplicates_page.dart';
 import 'home_page.dart' show salaryMonthNow;
 import 'money_tab.dart' show MoneyPrefs;
 import 'notices_page.dart';
 import 'payments_page.dart';
 import 'publish_update_page.dart';
 import 'salary_page.dart';
+import 'slip_view.dart' show slipShowAbsent, loadSlipPrefs, setSlipShowAbsent;
 import 'staff_import_page.dart';
 import 'staff_map_page.dart';
 import 'staff_page.dart';
@@ -20,6 +22,7 @@ import 'team_page.dart';
 import 'time_at_shop_page.dart';
 import 'today_page.dart';
 import 'ui.dart';
+import 'updater.dart' show checkForUpdate;
 
 // =========================================================
 // More: everything else, in 5 simple groups.
@@ -40,9 +43,12 @@ class _MoreTabState extends State<MoreTab> {
   void initState() {
     super.initState();
     PackageInfo.fromPlatform().then((i) {
-      if (mounted) setState(() => _version = 'v${i.version}');
+      if (mounted) setState(() => _version = 'v${i.version} (${i.buildNumber})');
     }).catchError((_) {});
     MoneyPrefs.load().then((_) {
+      if (mounted) setState(() {});
+    });
+    loadSlipPrefs().then((_) {
       if (mounted) setState(() {});
     });
   }
@@ -117,6 +123,7 @@ class _MoreTabState extends State<MoreTab> {
         [
           (Icons.today_outlined, 'Today: who is in, late or absent', () => _go(const TodayPage())),
           (Icons.fingerprint, 'Get attendance from biometric', () => _go(AttendanceImportPage(expectedMonth: salaryMonthNow()))),
+          (Icons.people_outline, 'Same person twice? (merge duplicates)', () => _go(const DuplicateStaffPage())),
           (Icons.map_outlined, 'Staff map', () => _go(const StaffMapPage())),
           (Icons.timer_outlined, 'Time at shop', () => _go(const TimeAtShopPage())),
         ]
@@ -148,6 +155,14 @@ class _MoreTabState extends State<MoreTab> {
         kPurple,
         [
           if (Access.isOwner) (Icons.settings_outlined, 'Settings (outlets, logins, shop area…)', () => _go(const TeamPage())),
+          (
+            slipShowAbsent ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+            'Show absent days on slips · ${slipShowAbsent ? 'On' : 'Off'}',
+            () async {
+              await setSlipShowAbsent(!slipShowAbsent);
+              if (mounted) setState(() {});
+            }
+          ),
           (Icons.speed_outlined, 'Advance limit · ${MoneyPrefs.limitPct == 100 ? 'full salary' : '${MoneyPrefs.limitPct}% of salary'}', _advanceLimit),
           if (Access.isOwner) (Icons.system_update_outlined, 'Publish app update', () => _go(const PublishUpdatePage())),
           if (Access.isPlatformAdmin) (Icons.business_outlined, 'Clients (UJRAT admin)', () => _go(const ClientsPage())),
@@ -161,6 +176,7 @@ class _MoreTabState extends State<MoreTab> {
         kInk2,
         [
           (Icons.badge_outlined, 'Change my name', _changeName),
+          (Icons.system_update_alt, 'Check for app update · ${_version.isEmpty ? '' : _version}', () => checkForUpdate(() => context, manual: true)),
           (Icons.logout, 'Sign out', _signOut),
         ]
       ),

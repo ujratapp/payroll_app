@@ -75,6 +75,7 @@ ThemeData ujratTheme() {
         foregroundColor: Colors.white,
         shape: r12,
         minimumSize: const Size(64, 50),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
         textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
       ),
     ),
@@ -85,6 +86,7 @@ ThemeData ujratTheme() {
         side: const BorderSide(color: kLine, width: 1.5),
         shape: r12,
         minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15.5),
       ),
     ),
@@ -267,12 +269,31 @@ class Strip extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
-        child: Row(children: [
-          if (icon != null) ...[Icon(icon, color: fg, size: 21), const SizedBox(width: 10)],
-          Expanded(child: Text(text, style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w500))),
-          if (action != null) ...[const SizedBox(width: 8), action!],
-        ]),
+        child: LayoutBuilder(builder: (context, c) {
+          final words = Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (icon != null) ...[Icon(icon, color: fg, size: 21), const SizedBox(width: 10)],
+            Expanded(child: Text(text, style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w500))),
+          ]);
+          if (action == null) return words;
+          // phone: button under the text, so the text keeps the full width
+          if (c.maxWidth < 520) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              words,
+              Align(alignment: Alignment.centerRight, child: action!),
+            ]);
+          }
+          return Row(children: [Expanded(child: words), const SizedBox(width: 8), action!]);
+        }),
       );
+}
+
+/// Button label that never breaks into two lines (shrinks a little instead).
+class OneLine extends StatelessWidget {
+  final String text;
+  const OneLine(this.text, {super.key});
+  @override
+  Widget build(BuildContext context) =>
+      FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1, softWrap: false));
 }
 
 /// Rounded chip button (selected = filled).

@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'access.dart';
 import 'attendance_import_page.dart';
 import 'config.dart';
+import 'duplicates_page.dart';
 import 'etimeoffice.dart';
 import 'home_page.dart' show salaryMonthNow;
 import 'payments_page.dart' show openAddPayment, openEditPayment;
@@ -61,6 +62,7 @@ class _SalaryTabState extends State<SalaryTab> {
     super.initState();
     salaryJump.addListener(_onJump);
     _load();
+    _checkDuplicates();
   }
 
   @override
@@ -118,6 +120,24 @@ class _SalaryTabState extends State<SalaryTab> {
   }
 
   Future<void> _reload() => _load(openId: _curId);
+
+  // ---------------------------------------------------------------- duplicates
+  int _dupCount = 0;
+
+  Future<void> _checkDuplicates() async {
+    try {
+      final d = await findDuplicateStaff();
+      if (mounted) setState(() => _dupCount = d.length);
+    } catch (_) {}
+  }
+
+  Future<void> _openDuplicates() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const DuplicateStaffPage()));
+    _fetch.clear();
+    _machineCache.clear();
+    await _checkDuplicates();
+    await _reload();
+  }
 
   // ---------------------------------------------------------------- the list
   /// Everyone who could get a salary this month, oldest staff first.
@@ -209,16 +229,37 @@ class _SalaryTabState extends State<SalaryTab> {
   }
 
   // ---------------------------------------------------------------- biometric
-  Future<void> _fetchFor(SlipLine l) async {
+  // The whole month is fetched from the machine ONCE (all staff together, the
+  // same way the old import did), kept for this session, and each person is
+  // picked from it: by machine code, or by name when the code is missing.
+  static final Map<String, ParsedAttendance> _machineCache = {};
+
+  static String _normName(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
+  static String _normCode(String s) => s.trim().replaceFirst(RegExp(r'^0+'), '');
+
+  Future<ParsedAttendance> _machineMonth({bool fresh = false}) async {
+    final key = _mKey;
+    if (!fresh && _machineCache[key] != null) return _machineCache[key]!;
+    final corp = '${_settings?['etime_corp'] ?? ''}'.trim();
+    final user = '${_settings?['etime_user'] ?? ''}'.trim();
+    final pass = '${_settings?['etime_pass'] ?? ''}'.trim();
+    final parsed = await fetchETimeOffice(corporateId: corp, username: user, password: pass, month: _month);
+    _machineCache[key] = parsed;
+    return parsed;
+  }
+
+  /// [force] = the user pressed "Get days from machine": machine days replace typed days.
+  Future<void> _fetchFor(SlipLine l, {bool force = false}) async {
     final id = l.staff['id'].toString();
     if (_fetch[id] == 'busy') return;
     setState(() => _fetch[id] = 'busy');
     try {
       _settings ??= await Access.settings('attendance_mode, etime_corp, etime_user, etime_pass');
       final mode = '${_settings?['attendance_mode'] ?? 'biometric'}';
-      final code = (l.staff['empcode'] ?? '').toString().trim();
+      var code = (l.staff['empcode'] ?? '').toString().trim();
       ParsedStaff? p;
-      if (code.isNotEmpty && mode != 'phone') {
+      var foundByName = false;
+      if (mode != 'phone') {
         final corp = '${_settings?['etime_corp'] ?? ''}'.trim();
         final user = '${_settings?['etime_user'] ?? ''}'.trim();
         final pass = '${_settings?['etime_pass'] ?? ''}'.trim();
@@ -226,14 +267,24 @@ class _SalaryTabState extends State<SalaryTab> {
           if (mounted) setState(() => _fetch[id] = 'nologin');
           return;
         }
-        final parsed = await fetchETimeOffice(
-            corporateId: corp, username: user, password: pass, month: _month, empcode: code);
-        final want = code.replaceFirst(RegExp(r'^0+'), '');
-        for (final x in parsed.people) {
-          if (x.empcode.replaceFirst(RegExp(r'^0+'), '') == want) p = x;
+        final parsed = await _machineMonth(fresh: force);
+        if (code.isNotEmpty) {
+          final want = _normCode(code);
+          for (final x in parsed.people) {
+            if (_normCode(x.empcode) == want) p = x;
+          }
         }
-        p ??= parsed.people.length == 1 ? parsed.people.first : null;
-      } else if (mode != 'biometric') {
+        if (p == null) {
+          // no code (or code not on the machine): try the name, only if exactly one match
+          final want = _normName(l.name);
+          final hits = [for (final x in parsed.people) if (want.isNotEmpty && _normName(x.name) == want) x];
+          if (hits.length == 1) {
+            p = hits.first;
+            foundByName = true;
+          }
+        }
+      }
+      if (p == null && mode != 'biometric') {
         final r = await supabase.rpc('app_month_attendance', params: {'p_month': dbDate.format(_month)});
         for (final x in (r as List)) {
           if ('${x['staff_id']}' != id) continue;
@@ -254,18 +305,57 @@ class _SalaryTabState extends State<SalaryTab> {
             firstDay: all.isEmpty ? null : all.first,
           );
         }
-      } else {
-        if (mounted) setState(() => _fetch[id] = 'none');
-        return;
       }
       if (p == null) {
-        if (mounted) setState(() => _fetch[id] = 'error:The machine has no punches for $code this month.');
+        if (mounted) {
+          setState(() => _fetch[id] = code.isEmpty
+              ? 'error:${l.name} has no machine code, and the name was not found on the biometric machine. '
+                  'Add the code in Staff → ${l.name} → Edit, or set the days by hand.'
+              : 'error:The biometric machine has no punches for code $code in ${monthName.format(_month)}.');
+        }
         return;
       }
-      // a change you made earlier stays
+      // found by name: never link on its own - ask first
+      if (foundByName && code.isEmpty && !p.empcode.startsWith('id:')) {
+        final machineCode = p.empcode;
+        final other = await supabase.from('staff').select('id, name').eq('empcode', machineCode).neq('id', id);
+        if ((other as List).isNotEmpty) {
+          if (mounted) {
+            setState(() => _fetch[id] = 'dup:${other.first['name']}');
+          }
+          return;
+        }
+        if (!mounted) return;
+        final yes = await askYesNo(
+          context,
+          'Same person?',
+          'The biometric machine has "${p.name}" (code $machineCode).\n\n'
+              'Is this the same person as ${l.name} (${l.outletName})?\n\n'
+              'Yes = use the machine days and save code $machineCode for ${l.name}.',
+          yes: 'Yes, same person',
+          no: 'No',
+        );
+        if (!yes) {
+          if (mounted) {
+            setState(() => _fetch[id] =
+                'error:Not linked. ${l.name} has no machine code - set the days by hand, or add the code in Staff → Edit.');
+          }
+          return;
+        }
+        try {
+          await supabase.from('staff').update({'empcode': machineCode}).eq('id', id);
+          l.staff['empcode'] = machineCode;
+          code = machineCode;
+        } catch (_) {}
+      }
+      // a change you made earlier stays - unless you asked the machine again
       final att = l.attendance;
       final reason = att?['override_reason']?.toString();
-      final keepDays = att != null && att['source'] == 'pdf' && reason != null && reason != 'Single-punch days not counted';
+      final keepDays = !force &&
+          att != null &&
+          att['source'] == 'pdf' &&
+          reason != null &&
+          reason != 'Single-punch days not counted';
       await supabase.from('attendance_months').upsert({
         'staff_id': id,
         'month': dbDate.format(_month),
@@ -280,10 +370,15 @@ class _SalaryTabState extends State<SalaryTab> {
       }, onConflict: 'staff_id,month');
       _fetch[id] = 'done';
       await _reload();
+      // the text box may still hold the old typed number
+      final fresh = _byId(id);
+      if (fresh != null && !keepDays && mounted) {
+        setState(() => fresh.daysCtrl.text = daysText(p!.present.toDouble()));
+      }
     } on FormatException catch (e) {
       if (mounted) setState(() => _fetch[id] = 'error:${e.message}');
     } catch (e) {
-      if (mounted) setState(() => _fetch[id] = 'error:Could not get attendance. Check internet.');
+      if (mounted) setState(() => _fetch[id] = 'error:Could not get attendance. Check internet. ($e)');
     }
   }
 
@@ -655,6 +750,20 @@ class _SalaryTabState extends State<SalaryTab> {
                       child: const Text('Lock month'),
                     )),
               ),
+            if (_dupCount > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Strip(
+                    '$_dupCount possible duplicate staff (similar names). Check if any person is entered twice.',
+                    bg: kWarnL,
+                    fg: kWarn,
+                    icon: Icons.people_outline,
+                    action: FilledButton(
+                      style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
+                      onPressed: _openDuplicates,
+                      child: const Text('Check'),
+                    )),
+              ),
             TextField(
               controller: _search,
               onChanged: (_) => setState(() {}),
@@ -773,11 +882,15 @@ class _SalaryTabState extends State<SalaryTab> {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(
-                    machineDays != null ? 'Biometric · ${DateFormat('MMMM').format(_month)}' : 'Days present (typed)',
+                    machineDays != null
+                        ? 'Biometric · ${DateFormat('MMMM').format(_month)}'
+                        : days == null
+                            ? 'Days present · not set yet'
+                            : 'Days present (typed)',
                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: kTealD),
                   ),
                   Text(
-                    days == null ? 'Set the days' : '${daysText(days)} days present',
+                    days == null ? 'Use − / + below' : '${daysText(days)} days present',
                     style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: kTealD, height: 1.2),
                   ),
                   if (l.paidLeave > 0)
@@ -788,10 +901,10 @@ class _SalaryTabState extends State<SalaryTab> {
                         style: const TextStyle(fontSize: 14, color: kBrown)),
                 ]),
               ),
-              if (editable)
+              if (editable && days != null)
                 OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: kTeal, width: 1.5), foregroundColor: kTealD, minimumSize: const Size(0, 44)),
+                      side: const BorderSide(color: kTeal, width: 1.5), foregroundColor: kTealD, minimumSize: const Size(0, 48)),
                   onPressed: () => setState(() => _editDays = !_editDays),
                   child: Text(_editDays ? 'Done' : 'Change'),
                 ),
@@ -803,7 +916,17 @@ class _SalaryTabState extends State<SalaryTab> {
               child: Strip(fetch.substring(6),
                   bg: kWarnL,
                   fg: kWarn,
-                  action: TextButton(onPressed: () => _fetchFor(l), child: const Text('Try again'))),
+                  action: TextButton(onPressed: () => _fetchFor(l, force: true), child: const Text('Try again'))),
+            ),
+          if (fetch != null && fetch.startsWith('dup:'))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Strip(
+                  '${l.name} looks added twice: the machine code is on "${fetch.substring(4)}". '
+                  'Check and merge them.',
+                  bg: kWarnL,
+                  fg: kWarn,
+                  action: TextButton(onPressed: _openDuplicates, child: const Text('Check'))),
             ),
           if (fetch == 'nologin')
             Padding(
@@ -820,13 +943,13 @@ class _SalaryTabState extends State<SalaryTab> {
                     child: const Text('Set up'),
                   )),
             ),
-          if (fetch == 'done' && editable)
+          if (editable && !(fetch ?? '').startsWith('error:'))
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
-                onPressed: () => _fetchFor(l),
-                icon: const Icon(Icons.refresh, size: 19),
-                label: const Text('Fetch again'),
+                onPressed: () => _fetchFor(l, force: true),
+                icon: const Icon(Icons.fingerprint, size: 20),
+                label: Text(machineDays == null ? 'Get days from biometric machine' : 'Fetch again from machine'),
               ),
             ),
           if ((_editDays || days == null) && editable) ...[
@@ -840,8 +963,9 @@ class _SalaryTabState extends State<SalaryTab> {
                   onTap: () => _typeDays(l),
                   child: SizedBox(
                     width: 64,
-                    child: Text(days == null ? '–' : daysText(days),
-                        textAlign: TextAlign.center, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+                    child: Text(days == null ? '0' : daysText(days),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: days == null ? kMuted : kInk)),
                   ),
                 ),
                 _stepBtn(Icons.add, () => _setDays(l, (days ?? 0) + 1)),
@@ -931,30 +1055,47 @@ class _SalaryTabState extends State<SalaryTab> {
             padding: EdgeInsets.only(bottom: 8),
             child: Strip('Changed after making. Tap "Make & lock" to update the slip.', icon: Icons.info_outline),
           ),
-        Row(children: [
-          Expanded(
-            flex: 9,
-            child: OutlinedButton(onPressed: _busy ? null : () => _next(), child: const Text('Skip')),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            flex: 10,
-            child: OutlinedButton(onPressed: _busy ? null : () => _preview(l), child: const Text('Preview')),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            flex: 22,
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 54)),
-              onPressed: _busy ? null : () => _make(l),
-              icon: _busy
-                  ? const SizedBox(
-                      width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.lock_outline, size: 20),
-              label: const Text('Make & lock'),
-            ),
-          ),
-        ]),
+        LayoutBuilder(builder: (context, c) {
+          final make = FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 54)),
+            onPressed: _busy ? null : () => _make(l),
+            icon: _busy
+                ? const SizedBox(
+                    width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.lock_outline, size: 20),
+            label: const OneLine('Make & lock'),
+          );
+          final skip = OutlinedButton(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 54)),
+            onPressed: _busy ? null : () => _next(),
+            child: const OneLine('Skip'),
+          );
+          final preview = OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 54)),
+            onPressed: _busy ? null : () => _preview(l),
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 20),
+            label: const OneLine('Preview'),
+          );
+          if (c.maxWidth < 520) {
+            // phone: the main button gets the full width
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              make,
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(child: skip),
+                const SizedBox(width: 8),
+                Expanded(child: preview),
+              ]),
+            ]);
+          }
+          return Row(children: [
+            Expanded(flex: 9, child: skip),
+            const SizedBox(width: 8),
+            Expanded(flex: 11, child: preview),
+            const SizedBox(width: 8),
+            Expanded(flex: 20, child: make),
+          ]);
+        }),
       ] else if (made) ...[
         Strip(
           '✓ Made and locked'
@@ -965,9 +1106,13 @@ class _SalaryTabState extends State<SalaryTab> {
         const SizedBox(height: 8),
         Box(
           padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
-          child: Row(children: [
-            Expanded(
-              child: Text(
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 6,
+            spacing: 10,
+            children: [
+              Text(
                 closing <= 0
                     ? 'Nothing to pay'
                     : paid == null
@@ -975,23 +1120,25 @@ class _SalaryTabState extends State<SalaryTab> {
                         : 'Paid by ${paid['payment_type']} ✓',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
               ),
-            ),
-            if (closing > 0 || paid != null)
-              for (final m in const ['Cash', 'UPI', 'Bank'])
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: Pill(m, selected: paid?['payment_type'] == m, onTap: () => _markPaid(l, m)),
-                ),
-          ]),
+              if (closing > 0 || paid != null)
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  for (final m in const ['Cash', 'UPI', 'Bank'])
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Pill(m, selected: paid?['payment_type'] == m, onTap: () => _markPaid(l, m)),
+                    ),
+                ]),
+            ],
+          ),
         ),
         const SizedBox(height: 8),
         Row(children: [
-          Expanded(child: OutlinedButton(onPressed: () => _preview(l), child: const Text('View slip (PDF)'))),
+          Expanded(child: OutlinedButton(onPressed: () => _preview(l), child: const OneLine('View / send slip'))),
           const SizedBox(width: 8),
           Expanded(
             child: FilledButton(
               onPressed: () => _order.any((x) => x.saved == null) ? _next() : setState(() => _review = true),
-              child: Text(_order.any((x) => x.saved == null) ? 'Next staff →' : 'Review month →'),
+              child: OneLine(_order.any((x) => x.saved == null) ? 'Next staff →' : 'Review month →'),
             ),
           ),
         ]),
@@ -1225,6 +1372,7 @@ Future<SlipData> slipDataFor(SlipLine l, DateTime month) async {
     adjustment: l.adjustment,
     adjustmentNote: l.adjNoteCtrl.text.trim(),
     photo: photo,
+    phone: '${l.staff['phone'] ?? ''}',
   );
 }
 

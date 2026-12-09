@@ -338,6 +338,7 @@ class _GiveMoneySheetState extends State<_GiveMoneySheet> {
   }
 
   Future<void> _pick(Map<String, dynamic> s) async {
+    FocusManager.instance.primaryFocus?.unfocus(); // hide the keyboard once a person is chosen
     setState(() {
       _who = s;
       _taken = 0;
@@ -416,6 +417,92 @@ class _GiveMoneySheetState extends State<_GiveMoneySheet> {
     }
   }
 
+  // one compact "label + value" box
+  Widget _chooser(IconData icon, String label, String value, {bool arrow = true}) => Container(
+        height: 56,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: kCard,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: kLine, width: 1.5),
+        ),
+        child: Row(children: [
+          Icon(icon, size: 21, color: kMuted),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, maxLines: 1, style: const TextStyle(fontSize: 12.5, color: kMuted, height: 1.1)),
+                Text(value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kInk, height: 1.2)),
+              ],
+            ),
+          ),
+          if (arrow) const Icon(Icons.arrow_drop_down, color: kMuted),
+        ]),
+      );
+
+  // Cash / UPI / Bank in one box
+  Widget _segment() => Container(
+        height: 56,
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: kSoft,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: kLine, width: 1.5),
+        ),
+        child: Row(children: [
+          for (final t in const ['Cash', 'UPI', 'Bank'])
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _type = t),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: _type == t ? kInk2 : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(t,
+                        style: TextStyle(
+                            fontSize: 15.5, fontWeight: FontWeight.w700, color: _type == t ? Colors.white : kInk)),
+                  ),
+                ),
+              ),
+            ),
+        ]),
+      );
+
+  // The note is typed in a small box of its own, so the keyboard never covers the keypad.
+  Future<void> _editNote() async {
+    final c = TextEditingController(text: _note.text);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(_purpose == 'Other' ? 'Note: what is it for?' : 'Note (optional)'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          textCapitalization: TextCapitalization.sentences,
+          onSubmitted: (t) => Navigator.pop(d, t),
+          decoration: const InputDecoration(hintText: 'e.g. bike repair'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('OK')),
+        ],
+      ),
+    );
+    if (v != null) setState(() => _note.text = v.trim());
+  }
+
   @override
   Widget build(BuildContext context) {
     final q = _q.text.trim().toLowerCase();
@@ -432,10 +519,13 @@ class _GiveMoneySheetState extends State<_GiveMoneySheet> {
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(18, 0, 18, 20),
+        padding: const EdgeInsets.fromLTRB(16, 0, 10, 16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('Give money', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 12),
+          Row(children: [
+            const Expanded(child: Text('Give money', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800))),
+            IconButton(onPressed: () => Navigator.pop(context, false), icon: const Icon(Icons.close)),
+          ]),
+          const SizedBox(height: 4),
           if (who == null) ...[
             TextField(
               controller: _q,
@@ -468,14 +558,20 @@ class _GiveMoneySheetState extends State<_GiveMoneySheet> {
                   TextButton(onPressed: () => setState(() => _who = null), child: const Text('Change')),
               ]),
             ),
-          const SizedBox(height: 10),
-          Center(
-            child: Column(children: [
-              const Text('Amount', style: TextStyle(fontSize: 14, color: kMuted)),
-              Text(_amt.isEmpty ? '${cur}0' : money(_amount),
-                  style: TextStyle(fontSize: 42, fontWeight: FontWeight.w800, color: _amt.isEmpty ? const Color(0xFFC9C1B1) : kInk)),
-            ]),
-          ),
+          const SizedBox(height: 6),
+          Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+            const Text('Amount  ', style: TextStyle(fontSize: 15, color: kMuted)),
+            Expanded(
+              child: FittedBox(
+                alignment: Alignment.centerRight,
+                fit: BoxFit.scaleDown,
+                child: Text(_amt.isEmpty ? '${cur}0' : money(_amount),
+                    style: TextStyle(
+                        fontSize: 38, fontWeight: FontWeight.w800, color: _amt.isEmpty ? const Color(0xFFC9C1B1) : kInk)),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 6),
           if (_over)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -511,38 +607,80 @@ class _GiveMoneySheetState extends State<_GiveMoneySheet> {
                 ),
             ],
           ),
-          const SizedBox(height: 12),
-          const Text('Why', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: kMuted)),
-          const SizedBox(height: 6),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final p in _purposes)
-              Pill(purposeLabel(p), selected: _purpose == p, color: kPurple, onTap: () => setState(() => _purpose = p)),
-          ]),
           const SizedBox(height: 10),
-          const Text('How and when', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: kMuted)),
-          const SizedBox(height: 6),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final t in const ['Cash', 'UPI', 'Bank'])
-              Pill(t, selected: _type == t, color: kInk2, onTap: () => setState(() => _type = t)),
-            const SizedBox(width: 6),
-            Pill('Today', selected: d == today, onTap: () => setState(() => _date = today)),
-            Pill('Yesterday', selected: d == yesterday, onTap: () => setState(() => _date = yesterday)),
-            Pill(
-              d == today || d == yesterday ? 'Other date…' : DateFormat('d MMM yyyy').format(d),
-              selected: d != today && d != yesterday,
-              onTap: () async {
-                final p = await showDatePicker(
-                  context: context,
-                  initialDate: _date,
-                  firstDate: DateTime(2020),
-                  lastDate: DateTime.now().add(const Duration(days: 31)),
-                );
-                if (p != null) setState(() => _date = p);
-              },
+          // What for / how / when / note: two compact lines instead of long rows of buttons
+          Row(children: [
+            Expanded(
+              child: PopupMenuButton<String>(
+                tooltip: 'What is it for',
+                onSelected: (v) => setState(() => _purpose = v),
+                itemBuilder: (_) => [
+                  for (final p in _purposes)
+                    PopupMenuItem(
+                      value: p,
+                      height: 48,
+                      child: Row(children: [
+                        Icon(_purpose == p ? Icons.radio_button_checked : Icons.radio_button_off,
+                            size: 20, color: kPurple),
+                        const SizedBox(width: 10),
+                        Text(purposeLabel(p), style: const TextStyle(fontSize: 16.5)),
+                      ]),
+                    ),
+                ],
+                child: _chooser(Icons.category_outlined, 'For', purposeLabel(_purpose)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: _segment()),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: PopupMenuButton<String>(
+                tooltip: 'Date',
+                onSelected: (v) async {
+                  if (v == 'today') setState(() => _date = today);
+                  if (v == 'yesterday') setState(() => _date = yesterday);
+                  if (v == 'other') {
+                    final p = await showDatePicker(
+                      context: context,
+                      initialDate: _date,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime.now().add(const Duration(days: 31)),
+                    );
+                    if (p != null) setState(() => _date = p);
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'today', height: 48, child: Text('Today', style: TextStyle(fontSize: 16.5))),
+                  PopupMenuItem(value: 'yesterday', height: 48, child: Text('Yesterday', style: TextStyle(fontSize: 16.5))),
+                  PopupMenuItem(value: 'other', height: 48, child: Text('Other date…', style: TextStyle(fontSize: 16.5))),
+                ],
+                child: _chooser(
+                  Icons.event_outlined,
+                  'Date',
+                  d == today
+                      ? 'Today'
+                      : d == yesterday
+                          ? 'Yesterday'
+                          : DateFormat('d MMM').format(d),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: _editNote,
+                child: _chooser(
+                  Icons.edit_note,
+                  _purpose == 'Other' ? 'Note (needed)' : 'Note',
+                  _note.text.trim().isEmpty ? 'Add' : _note.text.trim(),
+                  arrow: false,
+                ),
+              ),
             ),
           ]),
-          const SizedBox(height: 10),
-          TextField(controller: _note, decoration: const InputDecoration(labelText: 'Note (optional)')),
           if (_error != null) ...[const SizedBox(height: 10), Strip(_error!, bg: kWarnL, fg: kWarn)],
           const SizedBox(height: 14),
           FilledButton(

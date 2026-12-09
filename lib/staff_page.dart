@@ -732,12 +732,8 @@ class _StaffFormState extends State<_StaffForm> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(_isEdit ? 'Edit staff' : 'Add staff'),
-      content: SizedBox(
-        width: 380,
-        child: SingleChildScrollView(
-          child: Column(
+    final phone = MediaQuery.of(context).size.width < 600;
+    final form = Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -770,7 +766,7 @@ class _StaffFormState extends State<_StaffForm> {
               TextField(
                 controller: _name,
                 textCapitalization: TextCapitalization.words,
-                autofocus: !_isEdit,
+                autofocus: !_isEdit && MediaQuery.of(context).size.width >= 600,
                 decoration: const InputDecoration(
                   labelText: 'Name',
                   border: OutlineInputBorder(),
@@ -1069,10 +1065,8 @@ class _StaffFormState extends State<_StaffForm> {
                   ),
                 ),
             ],
-          ),
-        ),
-      ),
-      actions: [
+          );
+    final buttons = <Widget>[
         if (_isEdit)
           TextButton.icon(
             onPressed: _saving ? null : _deleteStaff,
@@ -1093,7 +1087,48 @@ class _StaffFormState extends State<_StaffForm> {
                 )
               : const Text('Save'),
         ),
-      ],
+    ];
+    if (phone) {
+      // Phone: a full page. The keyboard pushes the page up instead of
+      // squeezing everything into a tiny box, and Save is always visible.
+      return Dialog.fullscreen(
+        child: Scaffold(
+          resizeToAvoidBottomInset: true,
+          appBar: AppBar(
+            leading: IconButton(
+              icon: const Icon(Icons.close),
+              onPressed: _saving ? null : () => Navigator.pop(context, false),
+            ),
+            title: Text(_isEdit ? 'Edit staff' : 'Add staff'),
+            actions: [
+              TextButton(
+                onPressed: _saving ? null : _save,
+                style: TextButton.styleFrom(foregroundColor: Colors.white),
+                child: const Text('Save', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+          body: SafeArea(
+            child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+              children: [
+                form,
+                const SizedBox(height: 18),
+                Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: buttons),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return AlertDialog(
+      title: Text(_isEdit ? 'Edit staff' : 'Add staff'),
+      content: SizedBox(
+        width: 380,
+        child: SingleChildScrollView(child: form),
+      ),
+      actions: buttons,
     );
   }
 }

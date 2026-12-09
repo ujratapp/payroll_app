@@ -209,7 +209,7 @@ class _ImportRow {
   final TextEditingController name;
   final TextEditingController salary = TextEditingController();
   final TextEditingController reason = TextEditingController();
-  bool include = true;
+  bool include = false; // new people are added only when you tick it
   String? linkTo; // new Empcode belongs to someone already in staff (no Empcode yet)
   Map<String, dynamic>? suggest; // similar name found: ask "same person?"
   bool askOpen = false; // question not answered yet
@@ -542,10 +542,11 @@ class _AttendanceImportPageState extends State<AttendanceImportPage> {
               bestScore = sc;
             }
           }
+          // Always ask - never link or add someone on its own.
           if (best != null && bestScore >= 2) {
-            row.linkTo = best['id'].toString();
-            row.nameMatched = true;
-            taken.add(row.linkTo!);
+            row.suggest = best;
+            row.askOpen = true;
+            taken.add(best['id'].toString());
           } else if (best != null && bestScore >= 0.5) {
             row.suggest = best;
             row.askOpen = true;
@@ -635,6 +636,12 @@ class _AttendanceImportPageState extends State<AttendanceImportPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text('${toSave.length} staff will be saved.'),
+                if (_rows.length > toSave.length)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text('${_rows.length - toSave.length} from the machine not saved '
+                        '(not matched to staff and "Add this person" not ticked).'),
+                  ),
                 if (newOnes.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
@@ -1167,7 +1174,9 @@ class _AttendanceImportPageState extends State<AttendanceImportPage> {
                         '${r.suggest!['outlets'] is Map ? ' (${r.suggest!['outlets']['name']})' : ''}?',
                         style: const TextStyle(fontWeight: FontWeight.bold),
                       ),
-                      const Text('The spelling is a little different.'),
+                      Text(_normName(r.p.name) == _normName('${r.suggest!['name']}')
+                          ? 'Same name found in staff. Please confirm.'
+                          : 'The spelling is a little different.'),
                       const SizedBox(height: 6),
                       Wrap(
                         spacing: 8,
@@ -1184,7 +1193,7 @@ class _AttendanceImportPageState extends State<AttendanceImportPage> {
                               r.linkTo = null;
                               r.askOpen = false;
                             }),
-                            child: const Text('No, new person'),
+                            child: const Text('No, different person'),
                           ),
                         ],
                       ),

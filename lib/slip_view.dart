@@ -9,7 +9,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import 'access.dart';
 import 'config.dart';
 import 'lang.dart';
 
@@ -21,6 +24,30 @@ import 'lang.dart';
 
 /// Remembers the last language chosen in the slip preview while the app is open.
 String? lastSlipLang;
+
+/// Show the absent dates (and machine-day changes) on salary slips. Off by default:
+/// staff see only the days counted. Kept on this computer / phone.
+bool slipShowAbsent = false;
+bool _slipPrefsLoaded = false;
+
+Future<File> _slipPrefsFile() async =>
+    File('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}slip_prefs.txt');
+
+Future<void> loadSlipPrefs() async {
+  if (_slipPrefsLoaded) return;
+  _slipPrefsLoaded = true;
+  try {
+    final f = await _slipPrefsFile();
+    if (await f.exists()) slipShowAbsent = (await f.readAsString()).trim() == 'absent=1';
+  } catch (_) {}
+}
+
+Future<void> setSlipShowAbsent(bool v) async {
+  slipShowAbsent = v;
+  try {
+    await (await _slipPrefsFile()).writeAsString(v ? 'absent=1' : 'absent=0');
+  } catch (_) {}
+}
 
 class SlipPayment {
   final DateTime date;
@@ -55,6 +82,7 @@ class SlipData {
   final Uint8List? photo;
   final double? leaveBalance; // Local staff: leaves left in the leave account after this month
   final List<int> absentDays; // absent dates (day numbers) from the machine
+  final String phone; // staff mobile, for sending the slip on WhatsApp
 
   SlipData({
     required this.month,
@@ -81,6 +109,7 @@ class SlipData {
     this.photo,
     this.leaveBalance,
     this.absentDays = const [],
+    this.phone = '',
   });
 
   double get countedDays => daysWorked + paidLeave;
@@ -269,10 +298,11 @@ class SlipPaper extends StatelessWidget {
 
             heading(t.secDays),
             line(t.cameToWork, _d(s.daysWorked)),
-            if (s.machineDays != null && (s.changeReason ?? '').isNotEmpty)
+            if (slipShowAbsent && s.machineDays != null && (s.changeReason ?? '').isNotEmpty)
               Text(t.machine(s.machineDays!, s.changeReason!),
                   style: const TextStyle(fontSize: 11.5, color: grey)),
-            if (s.absentDays.isNotEmpty) ...[
+            // absent dates only when switched on, and never when the days were changed by hand
+            if (slipShowAbsent && s.absentDays.isNotEmpty && (s.changeReason ?? '').isEmpty) ...[
               line(t.absent(s.absentDays.length), ''),
               Text(t.absentDates(s.absentDays, s.month),
                   style: const TextStyle(fontSize: 12, color: Colors.red)),
@@ -391,6 +421,14 @@ class _SlipPreviewPageState extends State<SlipPreviewPage> {
   late String _lang = lastSlipLang ?? slipLocalLang;
   bool _busy = false;
 
+  @override
+  void initState() {
+    super.initState();
+    loadSlipPrefs().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
   Future<List<int>> _buildPdf() async {
     // Make sure the logo and photo are fully drawn before taking the picture.
     await precacheImage(AssetImage(logoAsset), context);
@@ -436,6 +474,48 @@ class _SlipPreviewPageState extends State<SlipPreviewPage> {
     if (mounted) setState(() => _busy = false);
   }
 
+  /// Saves the slip PDF and opens WhatsApp for this staff member.
+  /// Phone: WhatsApp share (choose the person). Windows: the file is shown in its
+  /// folder and WhatsApp opens on their chat - drag the file into the chat.
+  Future<void> _sendToStaff() async {
+    final d = widget.data;
+    var phone = d.phone.replaceAll(RegExp(r'[^0-9]'), '');
+    if (phone.length == 10 && Access.country == 'IN') phone = '91$phone';
+    final first = d.name.split(' ').first;
+    final msg = '$first, your salary slip for ${DateFormat('MMMM yyyy').format(d.month)} is attached. - ${Access.businessName.isEmpty ? 'UJRAT' : Access.businessName}';
+    await _run((pdf) async {
+      if (Platform.isWindows) {
+        final dir = await slipFolder(d.month, d.outlet);
+        final f = File('${dir.path}${Platform.pathSeparator}$_fileName');
+        await f.writeAsBytes(pdf, flush: true);
+        await Process.run('explorer', ['/select,', f.path]);
+        if (phone.isNotEmpty) {
+          final text = Uri.encodeComponent(msg);
+          final ok = await launchUrl(Uri.parse('whatsapp://send?phone=$phone&text=$text'));
+          if (!ok) await launchUrl(Uri.parse('https://wa.me/$phone?text=$text'), mode: LaunchMode.externalApplication);
+        }
+        if (mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (c) => AlertDialog(
+              title: Text('Send to $first'),
+              content: Text(phone.isEmpty
+                  ? 'No phone number is saved for ${d.name}. The slip file is shown in its folder: send it from WhatsApp yourself.'
+                  : 'WhatsApp is opening on ${d.name}\'s chat, and the slip file is shown in its folder.\n\n'
+                      'Drag the file into the chat (or click the 📎 clip in WhatsApp and choose it), then press Send.'),
+              actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+            ),
+          );
+        }
+      } else {
+        final dir = await getTemporaryDirectory();
+        final f = File('${dir.path}/$_fileName');
+        await f.writeAsBytes(pdf, flush: true);
+        await SharePlus.instance.share(ShareParams(files: [XFile(f.path)], text: msg));
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -470,7 +550,7 @@ class _SlipPreviewPageState extends State<SlipPreviewPage> {
         children: [
           Padding(
             padding: const EdgeInsets.all(12),
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
               const Icon(Icons.translate, size: 20),
               const SizedBox(width: 8),
               DropdownButton<String>(
@@ -482,6 +562,23 @@ class _SlipPreviewPageState extends State<SlipPreviewPage> {
                   _lang = v ?? 'en';
                   lastSlipLang = _lang;
                 }),
+              ),
+              const SizedBox(width: 24),
+              const Text('Show absent days to staff', style: TextStyle(fontSize: 15)),
+              const SizedBox(width: 6),
+              Switch(
+                value: slipShowAbsent,
+                onChanged: (v) async {
+                  await setSlipShowAbsent(v);
+                  if (mounted) setState(() {});
+                },
+              ),
+              const SizedBox(width: 16),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1FA855)),
+                onPressed: _busy ? null : _sendToStaff,
+                icon: const Icon(Icons.send_outlined, size: 20),
+                label: Text('Send to ${widget.data.name.split(' ').first} on WhatsApp'),
               ),
             ]),
           ),
@@ -604,6 +701,7 @@ Future<Directory> slipFolder(DateTime month, String outlet) async {
 
 /// Saves the slip PDF(s) for one person, replacing any older ones. Returns the folder.
 Future<Directory> saveSlipFiles(BuildContext context, SlipData data) async {
+  await loadSlipPrefs();
   final dir = await slipFolder(data.month, data.outlet);
   final sep = Platform.pathSeparator;
   final stem = '${_safe(data.name)}_${DateFormat('MMMM yyyy').format(data.month)}';

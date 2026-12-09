@@ -27,10 +27,8 @@ Future<void> main() async {
   await loadStaffLang();
   runApp(const StaffApp());
   LocationShare.resumeIfOn(); // keep sharing location + attendance messages
-  Future.delayed(const Duration(seconds: 3), () {
-    final ctx = staffNavigatorKey.currentState?.overlay?.context;
-    if (ctx != null) checkForUpdate(() => staffNavigatorKey.currentState!.overlay!.context);
-  });
+  // Look for a newer version: after the opening, and every time the app comes back to the front.
+  startUpdateChecks(() => staffNavigatorKey.currentState?.overlay?.context);
 }
 
 class StaffApp extends StatelessWidget {
