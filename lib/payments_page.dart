@@ -11,7 +11,17 @@ final _money = NumberFormat('#,##0');
 final _dateFmt = DateFormat('dd MMM');
 final _dbDate = DateFormat('yyyy-MM-dd');
 final _monthFmt = DateFormat('MMMM yyyy');
-const _types = ['Cash', 'UPI', 'Bank', 'Other']; // how it was paid
+const _types = ['Cash', 'UPI', 'Bank', 'Staff wallet', 'Admin wallet', 'Other']; // how it was paid
+// Wallet payments also go to DayClose: staff wallet = normal entry in that outlet's day,
+// admin wallet = private entry only the owner sees. Saved as payment_type 'UPI' + paid_from.
+const _walletFrom = {'Staff wallet': 'staff_wallet', 'Admin wallet': 'admin_wallet'};
+String _typeLabel(Map p) {
+  final f = (p['paid_from'] ?? '').toString();
+  if (f == 'staff_wallet') return 'Staff wallet';
+  if (f == 'admin_wallet') return 'Admin wallet 🔒';
+  final t = (p['payment_type'] ?? '').toString();
+  return t == 'Advance' ? 'Cash' : t;
+}
 const _purposes = ['Salary', 'Phone', 'Medical', 'Staff commission', 'Other']; // why
 
 /// The last person a payment was saved for (this session). New payments start with them,
@@ -468,6 +478,9 @@ class _PaymentFormState extends State<_PaymentForm> {
     final t = (e?['payment_type'] ?? 'Cash').toString();
     // Old entries saved as "Advance" keep showing as Cash.
     _type = _types.contains(t) ? t : (t == 'Advance' ? 'Cash' : 'Other');
+    final pf = (e?['paid_from'] ?? '').toString();
+    if (pf == 'staff_wallet') _type = 'Staff wallet';
+    if (pf == 'admin_wallet') _type = 'Admin wallet';
     final pu = (e?['purpose'] ?? 'Salary').toString();
     _purpose = _purposes.contains(pu) ? pu : 'Other';
   }
@@ -573,7 +586,8 @@ class _PaymentFormState extends State<_PaymentForm> {
       'staff_id': _staffId,
       'amount': amount,
       'paid_on': _dbDate.format(_date),
-      'payment_type': _type,
+      'payment_type': _walletFrom.containsKey(_type) ? 'UPI' : _type,
+      'paid_from': _walletFrom[_type],
       'purpose': _purpose,
       'note': note.isEmpty ? null : note,
     };
@@ -799,6 +813,18 @@ class _PaymentFormState extends State<_PaymentForm> {
             ),
         ],
       ),
+      if (_type == 'Staff wallet')
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('Also entered in DayClose, in this staff\'s outlet (Camp / Kondhwa wallet), on this date.',
+              style: TextStyle(fontSize: 12, color: Colors.teal)),
+        ),
+      if (_type == 'Admin wallet')
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('🔒 Also entered in DayClose as a private payment — only you can see it, staff cannot.',
+              style: TextStyle(fontSize: 12, color: Colors.teal)),
+        ),
       const SizedBox(height: 16),
       TextField(
         controller: _note,
@@ -1334,7 +1360,6 @@ class _StaffPaymentsPageState extends State<StaffPaymentsPage> {
   Widget _row(Map<String, dynamic> p) {
     final d = DateTime.tryParse('${p['paid_on']}');
     final note = (p['note'] ?? '').toString().trim();
-    final type = (p['payment_type'] ?? '').toString();
     return ListTile(
       onTap: () => _edit(p),
       leading: SizedBox(
@@ -1345,7 +1370,7 @@ class _StaffPaymentsPageState extends State<StaffPaymentsPage> {
           Text(d == null ? '' : DateFormat('EEE').format(d), style: const TextStyle(fontSize: 11)),
         ]),
       ),
-      title: Text('${p['purpose'] ?? 'Salary'} · ${type == 'Advance' ? 'Cash' : type}'),
+      title: Text('${p['purpose'] ?? 'Salary'} · ${_typeLabel(p)}'),
       subtitle: note.isEmpty ? null : Text(note),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
         Text('$cur${_money.format(_num(p['amount']))}',

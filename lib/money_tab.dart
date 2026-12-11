@@ -252,7 +252,7 @@ class MoneyTabState extends State<MoneyTab> {
             Text(
               [
                 note.startsWith('Salary for ') ? 'Salary paid' : purposeLabel(purpose),
-                '${p['payment_type'] ?? ''}',
+                p['paid_from'] == 'staff_wallet' ? 'Staff wallet' : (p['paid_from'] == 'admin_wallet' ? 'Admin wallet 🔒' : '${p['payment_type'] ?? ''}'),
                 _outletName['${st['outlet_id']}'] ?? '',
                 if (note.isNotEmpty && !note.startsWith('Salary for ')) note,
                 if (note.startsWith('Salary for ')) note.substring(11),
@@ -400,7 +400,9 @@ class _GiveMoneySheetState extends State<_GiveMoneySheet> {
         'staff_id': _who!['id'],
         'amount': _amount,
         'paid_on': dbDate.format(_date),
-        'payment_type': _type,
+        'payment_type': (_type == 'Staff wallet' || _type == 'Admin wallet') ? 'UPI' : _type,
+        // wallet payments also go to DayClose (admin wallet = private, only the owner sees it)
+        'paid_from': _type == 'Staff wallet' ? 'staff_wallet' : (_type == 'Admin wallet' ? 'admin_wallet' : null),
         'purpose': _purpose,
         'note': note.isEmpty ? null : note,
       });
@@ -456,7 +458,7 @@ class _GiveMoneySheetState extends State<_GiveMoneySheet> {
           border: Border.all(color: kLine, width: 1.5),
         ),
         child: Row(children: [
-          for (final t in const ['Cash', 'UPI', 'Bank'])
+          for (final t in const ['Cash', 'UPI', 'Bank', 'Staff wallet', 'Admin wallet'])
             Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
