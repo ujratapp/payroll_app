@@ -3,6 +3,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'access.dart';
+import 'app_lock.dart';
 import 'attendance_import_page.dart';
 import 'backup.dart';
 import 'clients_page.dart';
@@ -176,6 +177,10 @@ class _MoreTabState extends State<MoreTab> {
         kInk2,
         [
           (Icons.badge_outlined, 'Change my name', _changeName),
+          (Icons.fingerprint, 'Fingerprint lock · ${AppLock.enabled ? 'On' : 'Off'}', () async {
+            await appLockDialog(context);
+            if (mounted) setState(() {});
+          }),
           (Icons.system_update_alt, 'Check for app update · ${_version.isEmpty ? '' : _version}', () => checkForUpdate(() => context, manual: true)),
           (Icons.logout, 'Sign out', _signOut),
         ]

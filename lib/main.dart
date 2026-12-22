@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'app_lock.dart';
+
 import 'admin_shell.dart';
 import 'config.dart';
 import 'leave.dart';
@@ -20,6 +22,7 @@ Future<void> main() async {
   await loadConfig();
   await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
   await Words.init(); // language files (salary slips)
+  await AppLock.load(); // optional fingerprint lock
   runApp(const PayrollApp());
   // Every time UJRAT opens: look for a newer version (after the first screen is up).
   // Look for a newer version: after the opening, and every time the app comes back to the front.
@@ -98,7 +101,7 @@ class _PayrollAppState extends State<PayrollApp> with WidgetsBindingObserver {
       // buttons / gesture bar, so nothing hides under it anywhere in the app.
       builder: (context, child) => ColoredBox(
         color: Theme.of(context).colorScheme.surface,
-        child: SafeArea(top: false, left: false, right: false, child: child!),
+        child: SafeArea(top: false, left: false, right: false, child: AppLockGate(appName: 'UJRAT', child: child!)),
       ),
       home: const _Root(),
     );
