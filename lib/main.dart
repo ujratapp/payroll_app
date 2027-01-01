@@ -117,7 +117,7 @@ class _Root extends StatefulWidget {
 }
 
 class _RootState extends State<_Root> {
-  bool _opening = true;
+  bool _opening = false; // no opening animation (owner's choice, 1 Jan 2027)
 
   @override
   Widget build(BuildContext context) {
